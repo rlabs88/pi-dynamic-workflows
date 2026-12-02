@@ -28,7 +28,10 @@ export default function extension(pi: ExtensionAPI) {
       pi.sendMessage(message, delivery as unknown as SendOptions);
     },
   };
-  const workflowTool = createWorkflowTool({ notifier });
+  const workflowTool = createWorkflowTool({
+    notifier,
+    appendEntry: (customType, data) => pi.appendEntry(customType, data),
+  });
   pi.registerTool(workflowTool);
 
   pi.registerMessageRenderer<WorkflowNotificationDetails>(WORKFLOW_NOTIFICATION_TYPE, (message, { expanded }, theme) =>

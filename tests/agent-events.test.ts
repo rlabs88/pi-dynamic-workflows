@@ -312,3 +312,42 @@ return [bad, good]
   );
   assert.equal(ends.find((e) => e.label === "good")?.status, "done");
 });
+
+/** A session whose extension appends custom entries to the child's session manager, as `pi.appendEntry` does. */
+function appendingFactory(entries: readonly { customType: string; data: unknown }[], turn?: Turn) {
+  return async (opts: WorkflowSessionOptions) => {
+    const session = new FakeSession("reply", turn);
+    const prompt = session.prompt.bind(session);
+    session.prompt = async (text: string) => {
+      for (const entry of entries) opts.sessionManager?.appendCustomEntry(entry.customType, entry.data);
+      opts.sessionManager?.appendLabelChange(opts.sessionManager.getLeafId() ?? "", "not custom");
+      await prompt(text);
+    };
+    return { session };
+  };
+}
+
+test("agent: custom entries appended in the child session become entry events, in order", async () => {
+  const events: AgentRunEvent[] = [];
+  const entries = [
+    { customType: "jev-router", data: { model: "anthropic/claude-opus-5-5", shadow: true } },
+    { customType: "other", data: 1 },
+  ];
+  const agent = new WorkflowAgent({ tools: [], createSession: appendingFactory(entries) });
+  await agent.run("hi", { onEvent: (e) => events.push(e) });
+  assert.deepEqual(
+    events.filter((e) => e.type === "entry"),
+    entries.map((e) => ({ type: "entry", ...e })),
+  );
+});
+
+test("agent: custom entries of a failed run are still forwarded", async () => {
+  const events: AgentRunEvent[] = [];
+  const entries = [{ customType: "jev-router", data: { x: 1 } }];
+  const agent = new WorkflowAgent({ tools: [], createSession: appendingFactory(entries, failingTurn) });
+  await assert.rejects(() => agent.run("FAIL", { onEvent: (e) => events.push(e) }));
+  assert.deepEqual(
+    events.filter((e) => e.type === "entry"),
+    [{ type: "entry", customType: "jev-router", data: { x: 1 } }],
+  );
+});

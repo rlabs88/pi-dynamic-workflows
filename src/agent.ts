@@ -21,6 +21,8 @@ export type AgentRunEvent =
   | { type: "tool_start"; id: string; name: string; args: unknown }
   | { type: "tool_end"; id: string; name: string; result: string; isError: boolean }
   | { type: "message"; text: string }
+  /** A custom entry an extension appended to the agent's own session, e.g. `pi.appendEntry("jev-router", data)`. */
+  | { type: "entry"; customType: string; data: unknown }
   | {
       type: "usage";
       tokens: number;
@@ -206,6 +208,15 @@ export function createSessionEventMapper(): (event: unknown) => AgentRunEvent[] 
   };
 }
 
+/** The custom entries of a session, in append order, as `entry` events. */
+function customEntries(sessionManager: SessionManager | undefined): AgentRunEvent[] {
+  const events: AgentRunEvent[] = [];
+  for (const entry of sessionManager?.getEntries() ?? []) {
+    if (entry.type === "custom") events.push({ type: "entry", customType: entry.customType, data: entry.data });
+  }
+  return events;
+}
+
 /** How an assistant turn ended: its stop reason and the provider's error text, read through type guards. */
 interface TurnEnd {
   readonly stopReason?: string;
@@ -373,6 +384,8 @@ export class WorkflowAgent {
     } finally {
       removeAbortListener?.();
       unsubscribe?.();
+      // The child session is in memory and goes away with dispose: hand its custom entries to the caller first.
+      for (const e of customEntries(sessionOpts.sessionManager)) options.onEvent?.(e);
       session.dispose();
     }
   }
