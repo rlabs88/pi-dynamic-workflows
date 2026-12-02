@@ -312,3 +312,66 @@ return [bad, good]
   );
   assert.equal(ends.find((e) => e.label === "good")?.status, "done");
 });
+
+/** A session whose extension appends custom entries to the child's session manager, as `pi.appendEntry` does. */
+function appendingFactory(entries: readonly { customType: string; data: unknown }[], turn?: Turn) {
+  return async (opts: WorkflowSessionOptions) => {
+    const session = new FakeSession("reply", turn);
+    const prompt = session.prompt.bind(session);
+    session.prompt = async (text: string) => {
+      for (const entry of entries) opts.sessionManager?.appendCustomEntry(entry.customType, entry.data);
+      opts.sessionManager?.appendLabelChange(opts.sessionManager.getLeafId() ?? "", "not custom");
+      await prompt(text);
+    };
+    return { session };
+  };
+}
+
+test("agent: custom entries appended in the child session become entry events, in order", async () => {
+  const events: AgentRunEvent[] = [];
+  const entries = [
+    { customType: "jev-router", data: { model: "anthropic/claude-opus-5-5", shadow: true } },
+    { customType: "other", data: 1 },
+  ];
+  const agent = new WorkflowAgent({ tools: [], createSession: appendingFactory(entries) });
+  await agent.run("hi", { onEvent: (e) => events.push(e) });
+  assert.deepEqual(
+    events.filter((e) => e.type === "entry"),
+    entries.map((e) => ({ type: "entry", ...e })),
+  );
+});
+
+test("agent: custom entries of a failed run are still forwarded", async () => {
+  const events: AgentRunEvent[] = [];
+  const entries = [{ customType: "jev-router", data: { x: 1 } }];
+  const agent = new WorkflowAgent({ tools: [], createSession: appendingFactory(entries, failingTurn) });
+  await assert.rejects(() => agent.run("FAIL", { onEvent: (e) => events.push(e) }));
+  assert.deepEqual(
+    events.filter((e) => e.type === "entry"),
+    [{ type: "entry", customType: "jev-router", data: { x: 1 } }],
+  );
+});
+
+test("agent: a consumer that throws on an entry event does not fail a successful run or skip dispose", async () => {
+  let disposed = false;
+  const factory = appendingFactory([{ customType: "jev-router", data: { x: 1 } }]);
+  const agent = new WorkflowAgent({
+    tools: [],
+    createSession: async (opts: WorkflowSessionOptions) => {
+      const created = await factory(opts);
+      const dispose = created.session.dispose.bind(created.session);
+      created.session.dispose = () => {
+        disposed = true;
+        dispose();
+      };
+      return created;
+    },
+  });
+  // A consumer written before `entry` existed, with an exhaustive switch over the event types.
+  const onEvent = (e: AgentRunEvent) => {
+    if (!["start", "text", "tool_start", "tool_end", "message", "usage"].includes(e.type))
+      throw new Error(`unknown event ${e.type}`);
+  };
+  assert.equal(await agent.run("hi", { onEvent }), "reply");
+  assert.equal(disposed, true, "the child session was not disposed");
+});

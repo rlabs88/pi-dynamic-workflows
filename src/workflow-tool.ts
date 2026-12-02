@@ -61,6 +61,19 @@ export interface WorkflowToolOptions {
   agent?: Pick<WorkflowAgent, "run">;
   /** Set when the host can message the session: runs then go to the background and notify on settle. */
   notifier?: WorkflowNotifier;
+  /** Appends a custom entry to the parent session (`pi.appendEntry`); receives each agent's custom entries. */
+  appendEntry?: (customType: string, data: WorkflowAgentEntryData) => void;
+}
+
+/** Custom type of the parent-session entry that carries one custom entry of a workflow agent's session. */
+export const WORKFLOW_AGENT_ENTRY_TYPE = "workflow-agent-entry";
+
+/** Data of a `workflow-agent-entry`: the run, the agent, and the child's entry. */
+export interface WorkflowAgentEntryData {
+  runId: string;
+  agentId: number;
+  customType: string;
+  data: unknown;
 }
 
 export function createWorkflowTool(options: WorkflowToolOptions = {}): ToolDefinition<typeof workflowToolSchema, any> {
@@ -218,6 +231,15 @@ export function createWorkflowTool(options: WorkflowToolOptions = {}): ToolDefin
               update();
             },
             onAgentEvent(id, event: AgentRunEvent) {
+              if (event.type === "entry") {
+                const data = { runId, agentId: id, customType: event.customType, data: event.data };
+                try {
+                  options.appendEntry?.(WORKFLOW_AGENT_ENTRY_TYPE, data);
+                } catch {
+                  // Best-effort: a background run may outlive the parent session.
+                }
+                return;
+              }
               progress?.agentEvent(id, event);
               workflowRuns.agentEvent(runId, id, event);
             },

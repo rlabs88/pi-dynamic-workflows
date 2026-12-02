@@ -70,6 +70,6 @@ export {
   renderWorkflowNotification,
   WORKFLOW_NOTIFICATION_TYPE,
 } from "./workflow-notify.js";
-export type { WorkflowToolInput, WorkflowToolOptions } from "./workflow-tool.js";
-export { createWorkflowTool } from "./workflow-tool.js";
+export type { WorkflowAgentEntryData, WorkflowToolInput, WorkflowToolOptions } from "./workflow-tool.js";
+export { createWorkflowTool, WORKFLOW_AGENT_ENTRY_TYPE } from "./workflow-tool.js";
 export { openWorkflowsView } from "./workflow-view.js";

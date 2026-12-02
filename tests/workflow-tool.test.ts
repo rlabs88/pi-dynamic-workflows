@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ExtensionContext, Theme, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { WorkflowAgent } from "../src/agent.js";
 import { type RunRecord, workflowRuns } from "../src/run-store.js";
 import { createWorkflowTool, formatRunStatusLine } from "../src/workflow-tool.js";
 
@@ -315,4 +316,42 @@ test("P3-2: an agent left running by a failed script stays stopped when it later
   assert.equal(run.agents[0].tokens, 0);
   assert.equal(formatRunStatusLine(run, run.endedAt), before);
   assert.match(before, / 0\/1 · /);
+});
+
+test("a custom entry appended by a workflow agent's extension lands in the parent as one workflow-agent-entry", async () => {
+  const appended: { customType: string; data: unknown }[] = [];
+  const agent = new WorkflowAgent({
+    tools: [],
+    createSession: async (opts) => ({
+      session: {
+        messages: [{ role: "assistant", content: [{ type: "text", text: "ok" }], stopReason: "stop" }],
+        subscribe: () => () => undefined,
+        async prompt() {
+          opts.sessionManager?.appendCustomEntry("jev-router", { model: "m", shadow: true });
+        },
+        abort() {},
+        dispose() {},
+      },
+    }),
+  });
+  const tool = createWorkflowTool({
+    agent,
+    appendEntry: (customType, data) => appended.push({ customType, data }),
+  });
+  const result = await tool.execute(
+    "id",
+    { script: `${header("entries")}return await agent('a', {label:'alpha'})` },
+    undefined,
+    undefined,
+    makeCtx(),
+  );
+  const runId = workflowRuns.list().find((r) => r.name === "entries")?.id;
+  assert.ok(runId);
+  assert.deepEqual(appended, [
+    {
+      customType: "workflow-agent-entry",
+      data: { runId, agentId: 1, customType: "jev-router", data: { model: "m", shadow: true } },
+    },
+  ]);
+  assert.ok(result);
 });
