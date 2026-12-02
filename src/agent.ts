@@ -209,8 +209,8 @@ export function createSessionEventMapper(): (event: unknown) => AgentRunEvent[] 
 }
 
 /** The custom entries of a session, in append order, as `entry` events. */
-function customEntries(sessionManager: SessionManager | undefined): AgentRunEvent[] {
-  const events: AgentRunEvent[] = [];
+function customEntries(sessionManager: SessionManager | undefined): Extract<AgentRunEvent, { type: "entry" }>[] {
+  const events: Extract<AgentRunEvent, { type: "entry" }>[] = [];
   for (const entry of sessionManager?.getEntries() ?? []) {
     if (entry.type === "custom") events.push({ type: "entry", customType: entry.customType, data: entry.data });
   }
@@ -385,7 +385,16 @@ export class WorkflowAgent {
       removeAbortListener?.();
       unsubscribe?.();
       // The child session is in memory and goes away with dispose: hand its custom entries to the caller first.
-      for (const e of customEntries(sessionOpts.sessionManager)) options.onEvent?.(e);
+      // A consumer that throws on one (say, one written before `entry` existed) must not fail the run or skip dispose.
+      for (const e of customEntries(sessionOpts.sessionManager)) {
+        try {
+          options.onEvent?.(e);
+        } catch (error) {
+          options.onNotice?.(
+            `entry ${e.customType} was not forwarded: ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      }
       session.dispose();
     }
   }

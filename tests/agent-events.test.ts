@@ -351,3 +351,27 @@ test("agent: custom entries of a failed run are still forwarded", async () => {
     [{ type: "entry", customType: "jev-router", data: { x: 1 } }],
   );
 });
+
+test("agent: a consumer that throws on an entry event does not fail a successful run or skip dispose", async () => {
+  let disposed = false;
+  const factory = appendingFactory([{ customType: "jev-router", data: { x: 1 } }]);
+  const agent = new WorkflowAgent({
+    tools: [],
+    createSession: async (opts: WorkflowSessionOptions) => {
+      const created = await factory(opts);
+      const dispose = created.session.dispose.bind(created.session);
+      created.session.dispose = () => {
+        disposed = true;
+        dispose();
+      };
+      return created;
+    },
+  });
+  // A consumer written before `entry` existed, with an exhaustive switch over the event types.
+  const onEvent = (e: AgentRunEvent) => {
+    if (!["start", "text", "tool_start", "tool_end", "message", "usage"].includes(e.type))
+      throw new Error(`unknown event ${e.type}`);
+  };
+  assert.equal(await agent.run("hi", { onEvent }), "reply");
+  assert.equal(disposed, true, "the child session was not disposed");
+});
